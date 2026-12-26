@@ -2,7 +2,11 @@
 
 ## Overview
 
-Harbor is a local desktop application framework that enables building desktop applications with web frontends connected to local backend servers over Unix Domain Sockets or Named Pipes.
+Harbor is a local desktop application framework that enables building desktop applications with web frontends connected to local backend servers over transports that are not TCP, UDP, or IP.
+
+Unix sockets are the Linux and macOS transport. Named pipes fit the same rule and are the Windows transport.
+
+The engine must enforce that deny. A requested Unix-only mode is only the ask. Harbor currently calls `BrowserConfig::unix_only()`. Rigging stores that request and does not enforce it.
 
 ## Problem Statement
 
@@ -14,22 +18,23 @@ Modern desktop applications often want to:
 
 Harbor solves this by:
 - Managing backend process lifecycle
-- Connecting Servo frontend to backend via UDS
+- Connecting the Servo frontend to the backend via local IPC (Unix sockets or named pipes)
 - Providing simple TOML-based configuration
+- Requiring the renderer to refuse TCP, UDP, and IP page loads
 
 ## Goals
 
 1. **Simple Configuration**: Single TOML file defines entire app
 2. **Backend Agnostic**: Support any HTTP server (gunicorn, nginx, etc.)
-3. **Secure by Default**: No network ports, local IPC only
-4. **Cross-Platform**: Linux/macOS via UDS, Windows via Named Pipes
+3. **Secure by Default**: No TCP, UDP, or IP transports. Local IPC only. The deny is enforced in the engine
+4. **Cross-Platform**: Linux/macOS via Unix sockets, Windows via named pipes
 5. **Reliable**: Backend health monitoring and auto-restart
 
 ## Non-Goals
 
-1. Not a web framework (use Flask, FastAPI, etc.)
-2. Not a bundling/packaging tool
-3. Not handling backend dependencies
+1. General web browsing over TCP, UDP, or IP
+2. Bundling or packaging as the core product
+3. Handling backend language dependencies
 
 ## Architecture
 
@@ -47,18 +52,20 @@ Harbor solves this by:
 │  └──────────────────┘         │  - Auto-restart         │  │
 │                               └──────────────────────────┘  │
 │                                          │                   │
-│  ┌──────────────────┐                    │ UDS              │
+│  ┌──────────────────┐                    │ local IPC        │
 │  │  Servo Frontend  │◄───────────────────┘                  │
 │  │                  │                                       │
 │  │  - Web rendering │         ┌──────────────────────────┐  │
 │  │  - User input    │         │   Backend Process        │  │
 │  │  - Window mgmt   │◄───────►│                          │  │
-│  └──────────────────┘   UDS   │  - gunicorn/nginx/etc    │  │
-│                               │  - Application logic     │  │
+│  └──────────────────┘ local   │  - gunicorn/nginx/etc    │  │
+│                       IPC     │  - Application logic     │  │
 │                               └──────────────────────────┘  │
 │                                                              │
 └─────────────────────────────────────────────────────────────┘
 ```
+
+Harbor launches the Servo window through `rigging::embed::BrowserBuilder`. Harbor re-exports `BrowserBuilder`, `BrowserConfig`, and `BrowserEvent`.
 
 ## Configuration Schema
 
@@ -96,6 +103,8 @@ devtools = false                    # Optional: default: false
 log_level = "info"                  # Optional: default: "info"
 user_agent = "Custom UA"            # Optional: custom user agent
 ```
+
+Windows named-pipe apps use the same schema, with a pipe name in `socket` and a `http::pipe:` frontend URL.
 
 ## Component Design
 
@@ -153,7 +162,7 @@ impl HarborApp {
 }
 ```
 
-## Socket Path Conventions
+## Local IPC Path Conventions
 
 ### Unix Domain Sockets (Linux/macOS)
 
@@ -204,17 +213,25 @@ pub fn check_and_restart(&mut self) -> Result<bool> {
 
 ## Security Model
 
-### No Network Exposure
+### Transport Deny
 
-- Backend listens only on Unix socket
-- No TCP/UDP ports opened
-- Not accessible from network
+Harbor supports only transports that are not TCP, UDP, or IP.
+
+Intended properties:
+- Backend listens only on the configured local IPC path
+- Harbor opens no TCP or UDP ports
+- The renderer refuses TCP, UDP, and IP even when a page, a backend, or Servo's default stack tries them
+- External `http://` and `https://` links are handed to the OS browser
+
+Current status: Harbor requests Unix-only mode with `BrowserConfig::unix_only()`. **`unix_only()` is not enforced yet.** Headed Rigging mode injects a Unix connector as a side effect. A transport URL is rewritten to `http://localhost/` before Servo's parser sees it. Until the deny is enforced, a closed path to the public internet remains a product goal.
 
 ### Socket Permissions
 
 - Created with mode 0600 (user only)
 - Only owning user can connect
 - No group or world access
+
+These permissions are an intended backend property. Harbor does not yet set them itself.
 
 ### Process Isolation
 
@@ -244,17 +261,19 @@ pub enum HarborError {
 ## Platform Considerations
 
 ### Linux
-- Full Unix socket support
+- Unix socket transport
+- Deny of TCP, UDP, and IP still needs engine enforcement
 - systemd socket activation (future)
 - AppImage/Flatpak packaging
 
 ### macOS
-- Unix socket support
+- Unix socket transport
+- Same enforcement gap
 - Sandbox considerations
 - .app bundle packaging
 
 ### Windows
-- Named pipe implementation
+- Named pipe transport. Allowed by the product rule. Not implemented yet
 - Service integration
 - MSIX packaging
 
@@ -263,5 +282,7 @@ pub enum HarborError {
 1. **Multiple Backends**: Support multiple backend processes
 2. **Socket Activation**: Systemd socket activation
 3. **Hot Reload**: Backend reload without restart
-4. **Resource Limits**: CPU/memory limits for backend
+4. **Resource Limits**: CPU and memory limits for backend
 5. **Logging**: Backend log capture and routing
+6. **Enforced deny**: Engine refusal of TCP, UDP, and IP
+7. **Named pipes**: Windows local IPC path

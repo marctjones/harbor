@@ -130,16 +130,23 @@ Co-Authored-By: Claude Sonnet 4.5 <noreply@anthropic.com>"
 
 ### Harbor-Specific Security
 
-- [ ] Backend MUST only use Unix sockets (never TCP)
+- [ ] Harbor supports only transports that are not TCP, UDP, or IP. Unix sockets and named pipes both fit
+- [ ] That deny is enforced by the engine, including when a page, a backend, or Servo's default stack tries TCP, UDP, or IP
+- [ ] `BrowserConfig::unix_only()` is requested today. Record and treat it as unenforced until Rigging's Servo backend reads `allowed_transports`
 - [ ] Socket permissions set to user-only (0600)
-- [ ] External links delegated to OS browser (never navigate Harbor window)
-- [ ] No network access from Servo (UdsConnector blocks TCP)
+- [ ] External links delegated to the OS browser. The Harbor window stays on the local app
+- [ ] Docs teach exported embed names such as `BrowserBuilder`, `BrowserConfig`, `BrowserEvent`, and `UnixConnector`
 
 ### Rigging-Specific Security
 
-- [ ] Connector trait properly enforces transport restrictions
+- [ ] Transport policy is enforced, including Harbor's deny of TCP, UDP, and IP
 - [ ] URL parsing rejects invalid transport schemes
 - [ ] No arbitrary code execution via transport URLs
+- [ ] Public docs use names the crate actually exports
+
+### Compass
+
+Compass lets the user turn individual transports off. When TCP or UDP is turned off, that transport stays hard off.
 
 ## Performance Guidelines
 

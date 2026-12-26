@@ -2,9 +2,9 @@
 
 **Vision:** Security-first, Rust-based desktop application framework for local-first web apps
 
-**Goal:** Replace subprocess Servo with embedded engine, enforce Unix-only networking, deliver native app experience
+**Goal:** Replace subprocess Servo with an embedded engine, enforce a deny of TCP, UDP, and IP, and deliver a native app experience. Unix sockets and named pipes both fit Harbor’s transport rule.
 
-**Timeline:** 8-10 weeks (January - March 2026)
+**Timeline:** The January–March 2026 dates below are historical. Current status lives in `IMPLEMENTATION_PLAN.md`.
 
 ---
 
@@ -80,14 +80,14 @@ gantt
 **Success Criteria:**
 - ✅ Rigging compiles with `cargo build --features servo`
 - ✅ No browser chrome (URL bar, tabs, bookmarks removed)
-- ✅ Window opens and renders content
+- Window opens. Painted page content is not confirmed on current `main`
 
 ---
 
 ### [Phase 3: Connector Injection](https://github.com/marctjones/harbor/milestone/3)
 **Duration:** 1-2 weeks (Feb 11 - Feb 25)
 **Dependencies:** Phase 1 & 2
-**Goal:** Integrate UnixConnector with Servo, enforce transport restrictions
+**Goal:** Integrate the Unix connector with Servo, and enforce a deny of TCP, UDP, and IP
 
 **Issues (5):**
 - [#38](https://github.com/marctjones/harbor/issues/38) **EPIC:** Native transport-aware URL support
@@ -97,9 +97,10 @@ gantt
 - [#41](https://github.com/marctjones/harbor/issues/41) Implement relative URL resolution with transport inheritance
 
 **Success Criteria:**
-- ✅ Unix socket connections work
-- ✅ TCP/HTTPS URLs blocked when `unix_only()` set
-- ✅ http::unix:///tmp/app.sock/ URLs load correctly
+- Unix socket connections work
+- TCP, UDP, and IP URLs are refused. Harbor currently calls `BrowserConfig::unix_only()`. **`unix_only()` is not enforced yet**
+- `http::unix:///tmp/app.sock/` URLs load correctly
+- Named pipes remain a later Windows transport and fit the same deny rule
 
 ---
 
@@ -133,10 +134,12 @@ gantt
 - [#52](https://github.com/marctjones/harbor/issues/52) Implement external link detection and OS browser delegation
 
 **Success Criteria:**
-- ✅ `harbor --example hello-flask` works
-- ✅ External links open in system browser
-- ✅ TCP URLs blocked
-- ✅ Backend crash recovery works
+- `harbor --example hello-flask` shows the Flask page
+- External links open in the system browser
+- TCP, UDP, and IP URLs are refused by the engine
+- Backend crash recovery works
+
+Painted page content is not confirmed on current `main`. See `IMPLEMENTATION_PLAN.md` and `TROUBLESHOOTING.md`.
 
 ---
 
@@ -159,11 +162,11 @@ gantt
 - [#3](https://github.com/marctjones/harbor/issues/3) Detailed error messages and recovery suggestions
 
 **Success Criteria:**
-- ✅ Comprehensive error messages
-- ✅ Performance benchmarks documented
-- ✅ 3+ working examples (Flask, FastAPI, Node.js)
-- ✅ Documentation complete
-- ✅ v0.2.0 ready for release
+- Comprehensive error messages
+- Performance benchmarks documented
+- 3+ working examples (Flask, FastAPI, Node.js)
+- Documentation complete
+- v0.2.0 ready for release
 
 ---
 
@@ -210,7 +213,7 @@ graph TD
 
 | Vision Pillar | Implementation | Status |
 |---------------|----------------|--------|
-| **Security by Architecture** | UnixConnector blocks TCP (Phase 3) | Planned |
+| **Security by Architecture** | Engine refuses TCP, UDP, and IP. Unix sockets and named pipes stay allowed (Phase 3) | Not enforced yet. `unix_only()` is requested and ignored |
 | **Developer Freedom** | Any backend framework (Flask/Node/etc) | Working |
 | **Performance & Efficiency** | Embedded Servo, benchmarks (Phase 6) | Planned |
 | **Open Web & Servo** | Full Servo integration (Phase 2) | Planned |
@@ -243,9 +246,9 @@ graph TD
 ## 🏁 Release Criteria
 
 ### v0.2.0 Must Have
-- [x] Flask example works end-to-end
-- [ ] Embedded Servo (not subprocess)
-- [ ] Unix sockets only (TCP blocked)
+- [ ] Flask example works end-to-end with a painted page
+- [ ] Embedded Servo, with painted content confirmed
+- [ ] Deny of TCP, UDP, and IP enforced. Unix sockets now; named pipes later. `unix_only()` is not enforced yet
 - [ ] External links open in browser
 - [ ] Window management working
 - [ ] Error messages helpful
@@ -262,33 +265,16 @@ graph TD
 
 ## 📝 Next Steps
 
-1. **Immediate (This Week):** Start Phase 1
-   - Apply Servo patches
-   - Test compilation
-   - Verify ServoBuilder API
+Use `IMPLEMENTATION_PLAN.md` for the current remaining work. The open product items include:
 
-2. **Week 2-3:** Phase 2 (Servoshell)
-   - Fork servoshell code
-   - Strip browser chrome
-   - Get Rigging compiling
-
-3. **Week 4-5:** Phases 3-4 (Connector & Window)
-   - Connector injection
-   - Window management
-   - Event loop
-
-4. **Week 6-7:** Phase 5 (Integration)
-   - Connect everything
-   - End-to-end testing
-   - External link handling
-
-5. **Week 8:** Phase 6 (Polish)
-   - Examples
-   - Documentation
-   - Release prep
+1. Confirm painted Flask content in the Harbor window
+2. Enforce the deny of TCP, UDP, and IP. `unix_only()` is not enforced yet
+3. External link delegation to the OS browser
+4. Named pipes on Windows, which fit the same transport rule
+5. Packaging, extra examples, and documentation
 
 ---
 
-**Last Updated:** January 28, 2026
+**Last Updated:** December 25, 2026. Design claims follow the Harbor transport rule. For current implementation status, treat `IMPLEMENTATION_PLAN.md` as the source.
 **Project Board:** https://github.com/users/marctjones/projects/19
 **Milestones:** https://github.com/marctjones/harbor/milestones
