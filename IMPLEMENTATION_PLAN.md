@@ -7,10 +7,11 @@ Unmerged branch `add-brand-logo` (`52ee38d`) only adds a README logo. It does no
 ## Overview
 
 Harbor is a local desktop application framework — an alternative to Electron.
-Harbor connects web frontends to local backends using **Unix Domain Sockets only**.
-Harbor has **no ability to browse the internet over TCP**. All network access is supposed to be restricted to local Unix sockets.
+Harbor supports **only transports that are not TCP, UDP, or IP**. Unix sockets are the current Linux and macOS path. Named pipes fit that same rule and remain the planned Windows path.
 
-Named pipes on Windows are still future work. The README mentions them; the runtime path is Unix.
+The deny must be **enforced** in the engine. Harbor currently calls `BrowserConfig::unix_only()`. Rigging stores that request and does not enforce it. Until enforcement exists, browsing over TCP, UDP, or IP remains an open risk.
+
+Named pipes on Windows are still future work. The runtime path today is Unix sockets.
 
 Harbor is a Cargo workspace whose only member besides itself is a `rigging` path (`rigging -> ../rigging`). A normal clone of Harbor alone does not contain that tree.
 
@@ -18,7 +19,7 @@ Harbor is a Cargo workspace whose only member besides itself is a `rigging` path
 
 When a user clicks a link to an external website (not the local app), Harbor should:
 
-1. Detect that the URL is external (not a `http::unix:` transport URL)
+1. Detect that the URL is external (not a local IPC transport URL such as `http::unix:` or `http::pipe:`)
 2. Open the URL in the OS default web browser (`xdg-open` / `open` / `start`)
 3. Not navigate the Harbor window to the external URL
 
@@ -32,28 +33,30 @@ This is still unimplemented (issue #52).
 
 - Harbor depends on Rigging with features `unix` and `servo`
 - `main.rs` calls `BrowserConfig::unix_only()` and `run_browser`
-- Rigging’s Servo backend does **not** read `allowed_transports` or `connector_config`, and it always injects `UnixConnector`. Unix-only is therefore a connector side effect, not an enforced policy API
+- Rigging’s Servo backend does **not** read `allowed_transports` or `connector_config`. Headed mode injects `UnixConnector` when custom connector use is enabled. Unix-only is therefore a connector side effect, not an enforced policy API
+- A transport URL is rewritten to `http://localhost/` before Servo’s parser sees it. If the Unix connector is absent, that rewritten URL is ordinary TCP
+- **`unix_only()` is not enforced yet.** The product rule also covers UDP and IP, which this request never named
 - 2026-02-01 commits and the old plan say the Flask demo rendered
 - 2026-02-03 `TROUBLESHOOTING.md` says the window is blank
 - 2026-05-13 troubleshooting update: HTTP over the Unix socket works (GET, 200 OK, 5820 bytes). Remaining blocker is **rendering**, not transport
 - Rigging’s same-day commit added resource init and a continuous repaint loop. Harbor `main` has no later commit confirming the Flask page paints
 
-**Milestone v0.2.0 is not “NOT STARTED”.** Embedding, connector injection, and CLI launch exist. End-to-end render, external links, and enforced TCP blocking are open.
+**Milestone v0.2.0 is not “NOT STARTED”.** Embedding, connector injection, and CLI launch exist. End-to-end render, external links, and an enforced deny of TCP, UDP, and IP are open.
 
 `ROADMAP.md` still shows a January–March 2026 Gantt chart. Treat this implementation plan as the status source.
 
 ## Servo Integration Architecture
 
-1. **Rigging** = fork of servoshell core (chrome stripped) + embed API + connectors
-2. **Servo** = engine with net patches applied in the checkout Rigging builds (`/home/marc/servo` path deps today)
-3. **Harbor** = Rigging + backend management + Unix transport
+1. **Rigging** = fork of servoshell core (chrome stripped) + embed API + extended transports
+2. **Servo** = rendering engine. Rigging’s current build still uses path dependencies on a local Servo checkout. The fork integration branch is `develop` at Servo 0.9.0. Rigging does not build that tree yet
+3. **Harbor** = Rigging + backend management + local IPC transports that are not TCP, UDP, or IP
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │  HARBOR                              COMPASS                     │
 │  - No browser chrome                 - Full browser chrome       │
-│  - Backend management                - Tor integration           │
-│  - Unix transport                    - TCP + Tor                 │
+│  - Backend management                - Per-transport switches    │
+│  - Local IPC only                    - TCP/UDP hard off when off │
 └─────────────────────────────┬───────────────────────────────────┘
                               │
                               ▼
@@ -66,11 +69,11 @@ This is still unimplemented (issue #52).
                               │
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│  SERVO (patched net)                                             │
+│  SERVO                                                           │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-Harbor’s live embed call is `rigging::embed::BrowserBuilder` via Harbor’s `run_browser` re-export, not `WebView` + `UdsConnector`.
+Harbor’s live embed call is `rigging::embed::BrowserBuilder` via Harbor’s `run_browser` re-export. Harbor re-exports `BrowserBuilder`, `BrowserConfig`, and `BrowserEvent`. Rigging’s crate root currently re-exports `UnixConnector`. Docs should teach those exported names.
 
 ## Phase 1: Core Framework ✓ COMPLETE
 
@@ -143,7 +146,7 @@ Harbor’s live embed call is `rigging::embed::BrowserBuilder` via Harbor’s `r
 
 ## Phase 3: Windows Support
 
-Not started. `named-pipe` is a Cargo feature flag only. `windows` crate is a dependency, unused for a pipe backend.
+Not started. Named pipes fit Harbor’s transport rule because they are not TCP, UDP, or IP. `named-pipe` is a Cargo feature flag only. The `windows` crate is a dependency, unused for a pipe backend.
 
 ### 3.1 Named Pipe Backend
 
@@ -192,17 +195,16 @@ Not started. `named-pipe` is a Cargo feature flag only. `windows` crate is a dep
 ### 5.2 Connector layer ✓ (Rigging’s work, different API than first planned)
 
 - [x] `UnixConnector` with dynamic URL parsing
-- [x] `TcpConnector` exists in Rigging (Compass; Harbor must not use it)
-- [x] `TorConnector` exists in Rigging (Compass)
+- [x] TCP and Tor connector types exist in Rigging for Compass. Harbor must not use them
 - [x] Transport-aware URL parsing
-- [ ] Document `UnixConnector`, not `UdsConnector`
+- [x] Document exported Rigging names (`BrowserBuilder`, `UnixConnector`)
 
 ### 5.3 Inject Connector into Servo
 
 - [x] `ServoBuilder::with_connector()` available from Rigging patches
 - [x] Rigging injects `UnixConnector` when custom connector is enabled
-- [ ] Runtime test that TCP URLs are blocked (cannot be claimed while `unix_only()` is ignored)
-- [ ] Confirm Harbor never falls back to Servo’s default TCP connector
+- [ ] Runtime test that TCP, UDP, and IP URLs are refused (cannot be claimed while `unix_only()` is ignored)
+- [ ] Confirm Harbor never falls back to Servo’s default TCP or IP stack
 
 ### 5.4 Rigging public API as Harbor uses it ✓
 
@@ -223,7 +225,7 @@ The old 5.4 note “event loop currently init-only” is stale.
 - [x] Harbor compiles with the servo feature (when sibling `../rigging` and patched Servo exist)
 - [x] Direct-fetch example shows Unix HTTP works outside the window (`examples/test_direct_fetch.rs`)
 - [ ] Flask page visible in the Harbor window on current `main`
-- [ ] `unix_only()` actually enforced inside Rigging
+- [ ] Deny of TCP, UDP, and IP actually enforced inside Rigging. `unix_only()` is requested today and is not enforced
 - [ ] External link handling
 
 ### 5.6 Window Integration (in Rigging)
@@ -246,7 +248,7 @@ The old plan left every item unchecked. Rigging has implemented them; Harbor sti
 - [ ] Integration test: Rigging renders static HTML
 - [ ] Integration test: Harbor + Flask over UDS shows the page
 - [ ] Integration test: External link opens OS browser
-- [ ] Integration test: TCP URLs blocked in Harbor
+- [ ] Integration test: TCP, UDP, and IP URLs refused in Harbor
 
 ## Phase 6: Packaging
 
@@ -284,7 +286,7 @@ The old plan left every item unchecked. Rigging has implemented them; Harbor sti
 - [x] Rigging embed API used by Harbor
 - [x] Window and event loop via Rigging
 - [ ] Painted Flask content in the window
-- [ ] UDS-only networking enforced in the embed path
+- [ ] Deny of TCP, UDP, and IP enforced in the embed path
 - [ ] External link delegation to OS browser
 - [ ] Integration test: Harbor + Flask over UDS
 
@@ -296,7 +298,7 @@ The old plan left every item unchecked. Rigging has implemented them; Harbor sti
 
 ### v0.4.0 - Windows Support
 
-- [ ] Named pipe backend
+- [ ] Named pipe backend (allowed transport; not TCP, UDP, or IP)
 - [ ] Cross-platform API
 
 ### v0.5.0 - Advanced Features
@@ -314,7 +316,7 @@ The old plan left every item unchecked. Rigging has implemented them; Harbor sti
 ## Technical Debt
 
 1. **Blank / unpainted window** still documented in `TROUBLESHOOTING.md`
-2. **`unix_only()` is not enforced** by Rigging’s Servo backend
+2. **`unix_only()` is not enforced** by Rigging’s Servo backend. The Harbor rule is a deny of TCP, UDP, and IP, and that deny must be enforced
 3. **Workspace symlink** to `../rigging` is required to build
 4. **Backend logs** are piped and dropped
 5. **Socket permissions** are whatever the backend process sets
@@ -337,7 +339,7 @@ The old plan left every item unchecked. Rigging has implemented them; Harbor sti
 
 ### Rigging (`servo` feature)
 
-Path dependencies on `/home/marc/servo/components/{servo,net,webdriver_server}` plus winit, surfman, and related GUI crates.
+Rigging currently builds Servo from path dependencies on a local checkout, plus winit, surfman, and related GUI crates. The fork integration branch is `develop` at Servo 0.9.0. Rigging does not build that tree yet.
 
 ## Testing Strategy
 

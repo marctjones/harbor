@@ -1,6 +1,6 @@
 # Harbor - Local Desktop App Framework
 
-**Harbor** is both a Rust package (local desktop app framework) and a Cargo workspace that includes Rigging (Servo embedding library).
+**Harbor** is both a Rust package (local desktop app framework) and a Cargo workspace that includes Rigging (Servo embedding and transport library).
 
 ## Quick Reference
 
@@ -40,16 +40,20 @@ cargo run -- --example hello-flask
 ```
 Harbor (Desktop Apps)
   ↓ depends on
-Rigging (Servo Embedding + Transport)
+Rigging (extended transports + embed)
   ↓ uses
 Servo (Rendering Engine)
 
 Compass (Privacy Browser) - sibling project, not in this workspace
   ↓ depends on
-Rigging + Corsair (Tor Daemon)
+Rigging + Corsair (Tor Daemon, interim)
 ```
 
 **Note**: Compass is a sibling to Harbor, not a child. Both depend on Rigging.
+
+Compass lets the user turn individual transports off. When TCP or UDP is turned off, that transport stays hard off.
+
+Corsair is a separate Tor process only until Arti can be embedded safely in Rigging.
 
 ## Before Starting Any Work
 
@@ -61,13 +65,17 @@ Rigging + Corsair (Tor Daemon)
 
 ## What is Harbor?
 
-**Harbor** is a local desktop application framework - an **Electron alternative** built in Rust. It embeds Servo's rendering engine to display web UIs that communicate with local backends over Unix Domain Sockets.
+**Harbor** is a local desktop application framework - an **Electron alternative** built in Rust. It launches a Servo window through Rigging to display web UIs that communicate with local backends over transports that are not TCP, UDP, or IP.
 
-**This is NOT a web browser.** Harbor cannot access the internet. It renders web content from local applications only.
+Unix sockets are the current Linux and macOS transport. Named pipes fit the same rule and are the planned Windows transport.
+
+**This is NOT a web browser.** Harbor page loads stay on the local app. External links are handed to the OS browser. Harbor must refuse TCP, UDP, and IP even when a page, a backend, or Servo's default stack tries them.
 
 ```
-Your Web App (Flask/etc) <--> Unix Socket <--> Harbor (Servo rendering) <--> User
+Your Web App (Flask/etc) <--> Unix Socket or Named Pipe <--> Harbor (Servo window) <--> User
 ```
+
+The deny must be **enforced**. Harbor currently calls `BrowserConfig::unix_only()`. Rigging does not enforce that request yet. Headed mode injects a Unix connector as a side effect. Treat a closed TCP, UDP, and IP path as a goal until the engine refuse is in place.
 
 ## Build and Test Commands
 
@@ -135,25 +143,29 @@ git push
 
 ## Architecture
 
-Harbor depends on **Rigging** (a fork of servoshell's core embedding code):
+Harbor depends on **Rigging**. Harbor's live embed call is `rigging::embed::BrowserBuilder`, through Harbor's `run_browser` re-export.
 
 ```
 Harbor (this repo)
   - app.toml configuration
   - BackendManager (gunicorn, Flask, etc.)
-  - UdsConnector (blocks TCP)
+  - Requests a local-IPC-only transport policy
       |
       v
 Rigging (rigging/ symlink → ../rigging/)
-  - WebView API
+  - BrowserBuilder / BrowserConfig / BrowserEvent
   - Window management (winit/surfman)
   - Servo embedding
-  - Pluggable Connector trait
+  - Transport-aware URLs and Unix socket support
       |
       v
-Servo (upstream, minimal patches)
+Servo (rendering engine)
   - WebRender, Stylo, Layout, Script, etc.
 ```
+
+Harbor's crate exports `HarborConfig`, `HarborApp`, `run_browser`, and re-exports `BrowserBuilder`, `BrowserConfig`, and `BrowserEvent`. With the `servo` feature it also re-exports `Transport` and `ComposedConfig`.
+
+Rigging's crate root currently re-exports `BrowserBuilder`, `BrowserConfig`, `BrowserEvent`, `UnixConnector`, `TransportUrl`, and `Transport`. Check `rigging/src/lib.rs` before teaching any other public name.
 
 ### Key Source Files
 
@@ -165,7 +177,7 @@ Servo (upstream, minimal patches)
 
 ### Transport-Aware URLs
 
-Harbor uses Rigging's URL format for Unix sockets:
+Harbor uses Rigging's URL format for local IPC:
 ```
 http::unix///tmp/app.sock/path    # Absolute socket path (3 slashes)
 http::unix//relative.sock/path    # Relative socket path (2 slashes)
@@ -175,9 +187,10 @@ http::pipe//pipename/path         # Windows named pipe
 ## Key Design Principles
 
 ### Security First
-- **Harbor**: Unix sockets ONLY - no TCP networking allowed
-- **Rigging**: Pluggable transport layer with connectors
-- **Compass** (sibling project): Tor-only browsing via Corsair integration
+- **Harbor**: Only transports that are not TCP, UDP, or IP. Unix sockets now. Named pipes later. The engine must refuse TCP, UDP, and IP
+- **Current gap**: `BrowserConfig::unix_only()` is requested in `src/main.rs` and is not enforced by Rigging's Servo backend
+- **Rigging**: Extended transports and the extended URL path specification. Embedding hosts those transports
+- **Compass** (sibling project): The user can turn individual transports off. When TCP or UDP is turned off, that transport stays hard off
 
 ### Local First
 - All applications run entirely on user's machine
@@ -192,10 +205,12 @@ http::pipe//pipename/path         # Windows named pipe
 ## Common Mistakes to Avoid
 
 1. **DO NOT suggest WebKit/WRY/Tauri** - We embed Servo deliberately
-2. **DO NOT add TCP networking** - UDS only, no `http://localhost:8000`
-3. **DO NOT import Servo types directly** - Use `rigging::embed::*` API
-4. **DO NOT add browser chrome** - No URL bar, tabs, bookmarks (this is NOT a browser)
-5. **DO NOT use wrong URL format** - Use `http::unix:` not `unix://` or `http://localhost`
+2. **DO NOT add TCP, UDP, or IP networking** - Local IPC only. No `http://localhost:8000`
+3. **DO NOT treat a requested Unix-only mode as enforcement** - `unix_only()` is not enforced yet
+4. **DO NOT import Servo types directly** - Use `rigging::embed` types that the crate actually exports
+5. **DO NOT add browser chrome** - No URL bar, tabs, bookmarks (this is NOT a browser)
+6. **DO NOT use wrong URL format** - Use `http::unix:` or `http::pipe:`, not `unix://` or `http://localhost`
+7. **DO NOT teach embed or connector names the crates do not export** - Check `src/lib.rs` and Rigging's `src/lib.rs` first
 
 ## Development Workflow
 
@@ -225,7 +240,7 @@ cat rigging/src/lib.rs
 grep -r "rigging::" src/
 
 # Check Rigging's implementation
-cat rigging/src/embed/backend.rs
+cat rigging/src/embed/mod.rs
 ```
 
 ### When You Need Rigging Changes
@@ -318,13 +333,14 @@ harbor-only-crate = "1.0"
 
 ## Related Projects
 
-- [Rigging](https://github.com/marctjones/rigging) - Servo embedding API (workspace member, Harbor's main dependency)
-- [Compass](https://github.com/marctjones/compass) - Privacy browser (sibling project, also uses Rigging)
+- [Rigging](https://github.com/marctjones/rigging) - Extended transports, URL path specification, and Servo embedding (workspace member, Harbor's main dependency)
+- [Compass](https://github.com/marctjones/compass) - Privacy browser (sibling project). Users can turn individual transports off
 - [Servo](https://github.com/servo/servo) - Browser engine (embedded via Rigging)
+- [Corsair](https://github.com/marctjones/corsair) - Interim Tor daemon until Arti can be embedded safely in Rigging
 
 ## Current Status
 
-- **Harbor**: Phase 1 complete (backend management), Phase 5 blocked (Servo integration)
-- **Rigging**: In development (forking servoshell, adding Connector trait)
+- **Harbor**: Phase 1 complete (backend management). Phase 5 is in progress: Harbor launches `BrowserBuilder`, Unix HTTP can succeed, painted page content is not confirmed, and `unix_only()` is not enforced
+- **Rigging**: Library with `BrowserBuilder` and Unix connector injection. The Servo backend does not read `allowed_transports`
 
 See `IMPLEMENTATION_PLAN.md` for detailed status and next steps.

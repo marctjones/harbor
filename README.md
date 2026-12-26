@@ -1,16 +1,20 @@
 # Harbor ⚓
 
-Local desktop app framework - web frontends connecting to gunicorn/nginx over Unix sockets (Linux/macOS) or named pipes (Windows).
+Local desktop app framework: web frontends served by a local HTTP backend over a transport that is not TCP, UDP, or IP. Unix sockets are the Linux and macOS path. Named pipes fit the same rule and are the planned Windows path.
 
 ## Overview
 
 Harbor enables building desktop applications where:
-- **Frontend**: Servo-powered web view
+- **Frontend**: Servo window launched through Rigging
 - **Backend**: Any HTTP server (gunicorn, nginx, Flask, FastAPI, etc.)
 - **Transport**: Unix Domain Sockets (Linux/macOS) or Named Pipes (Windows)
 
-This architecture provides:
-- **Security**: No network exposure - backend only accessible via local IPC
+Harbor supports **only** transports that are not TCP, UDP, or IP. Unix sockets and named pipes both fit. Ordinary `http://` and `https://` page loads, loopback TCP, UDP, and any IP transport are outside that rule.
+
+The engine must **enforce** that deny. Harbor currently calls `BrowserConfig::unix_only()`. Rigging stores that request and does not enforce it. Headed mode injects a Unix connector as a side effect. Until the deny is enforced, a closed path to the public internet remains a product goal.
+
+This architecture is meant to provide:
+- **Security**: Page loads stay on local IPC. TCP, UDP, and IP stay refused even if a page, a backend, or Servo's default stack tries them
 - **Performance**: Lower latency than TCP loopback
 - **Simplicity**: Use familiar web technologies
 
@@ -165,9 +169,9 @@ env = { SOCKET_PATH = "/tmp/app.sock" }
 ├─────────────────────────────────────────────────────────────┤
 │                                                              │
 │  ┌──────────────────┐         ┌──────────────────────────┐  │
-│  │     Frontend     │   UDS   │        Backend           │  │
-│  │  (Servo WebView) │◄───────►│  (gunicorn/nginx/etc)    │  │
-│  │                  │         │                          │  │
+│  │     Frontend     │  local  │        Backend           │  │
+│  │  (Servo window)  │◄───────►│  (gunicorn/nginx/etc)    │  │
+│  │                  │   IPC   │                          │  │
 │  │  - HTML/CSS/JS   │         │  - Flask/FastAPI/etc     │  │
 │  │  - User Input    │         │  - Business Logic        │  │
 │  │  - Rendering     │         │  - Data Processing       │  │
@@ -176,31 +180,37 @@ env = { SOCKET_PATH = "/tmp/app.sock" }
 └─────────────────────────────────────────────────────────────┘
 ```
 
+Harbor launches that window with `rigging::embed::BrowserBuilder`. Harbor's library re-exports `BrowserBuilder`, `BrowserConfig`, and `BrowserEvent`.
+
 ## Security
 
-Harbor's architecture provides inherent security:
+Harbor's intended security model:
 
-1. **No Network Exposure**: Backend only listens on Unix socket
-2. **File Permissions**: Socket has user-only access (0600)
-3. **Process Isolation**: Backend runs as child process
-4. **No Ports**: No TCP ports to scan or attack
+1. **No TCP, UDP, or IP transports**: Page loads use Unix sockets or named pipes only
+2. **Enforced deny**: The engine must refuse TCP, UDP, and IP even when a page, a backend, or Servo's default stack tries them
+3. **Local backend listener**: The backend is meant to listen only on the configured local IPC path
+4. **File Permissions**: A Unix socket should have user-only access (0600)
+5. **Process Isolation**: Backend runs as a child process
+6. **No Ports**: Harbor apps should open no TCP or UDP ports
+
+Current status: Harbor requests Unix-only mode with `BrowserConfig::unix_only()`. **`unix_only()` is not enforced yet.** A Unix fetch over the socket can succeed while the window still stays blank. See `TROUBLESHOOTING.md` and `IMPLEMENTATION_PLAN.md`.
 
 ## Comparison with Electron/Tauri
 
 | Feature | Harbor | Electron | Tauri |
 |---------|--------|----------|-------|
-| Engine | Servo | Chromium | WebView |
+| Engine | Servo | Chromium | System webview |
 | Backend | Any HTTP server | Node.js | Rust |
 | Bundle Size | ~20MB | ~150MB | ~3MB |
 | Memory | Lower | Higher | Lower |
-| Transport | UDS/Named Pipe | IPC | IPC |
+| Transport | Unix socket / named pipe | IPC | IPC |
 | Frontend | Standard Web | Standard Web | Standard Web |
 
 ## Platform Support
 
-- **Linux**: Unix Domain Sockets ✅
-- **macOS**: Unix Domain Sockets ✅
-- **Windows**: Named Pipes (planned)
+- **Linux**: Unix Domain Sockets. Runtime path exists. Deny of TCP, UDP, and IP is not enforced yet
+- **macOS**: Unix Domain Sockets. Same enforcement gap
+- **Windows**: Named Pipes. Allowed by the transport rule. Not implemented yet
 
 ## License
 
@@ -209,14 +219,14 @@ Mozilla Public License 2.0 (MPL-2.0)
 ## Dependencies
 
 Harbor uses **Rigging** for browser embedding and transport support. Rigging provides:
-- Stable API for embedding the Servo browser engine
-- Transport-aware URL parsing
-- Unix socket and other transport support
+- An embed API Harbor actually calls: `BrowserBuilder`, `BrowserConfig`, and `BrowserEvent`
+- Transport-aware URL parsing, including `http::unix:` and `http::pipe:`
+- Unix socket support. Named pipes remain a planned Harbor transport
 
 See [Rigging](https://github.com/marctjones/rigging) for more details.
 
 ## Related Projects
 
-- [Rigging](https://github.com/marctjones/rigging) - Servo embedding API and transport library
-- [Compass](https://github.com/marctjones/compass) - Privacy-focused browser
-- [Corsair](https://github.com/marctjones/corsair) - Tor daemon
+- [Rigging](https://github.com/marctjones/rigging) - Servo embedding and transport library
+- [Compass](https://github.com/marctjones/compass) - Privacy-focused sibling browser
+- [Corsair](https://github.com/marctjones/corsair) - Tor daemon used beside Compass until Arti can be embedded safely in Rigging
