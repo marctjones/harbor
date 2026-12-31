@@ -21,6 +21,9 @@ pub enum HarborError {
     #[error("Frontend error: {0}")]
     Frontend(String),
 
+    #[error("{0}")]
+    Url(#[from] crate::url::HarborUrlError),
+
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -109,6 +112,8 @@ impl HarborApp {
     /// to create the Servo-based frontend window. The actual window creation
     /// should be done by the binary using Servo.
     pub fn run(&mut self) -> Result<HarborRunConfig, HarborError> {
+        crate::url::require_harbor_url(&self.config.frontend.url)?;
+
         // Start backend
         self.start_backend()?;
 

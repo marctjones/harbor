@@ -11,7 +11,7 @@
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use harbor::{BrowserConfig, HarborApp, HarborConfig, run_browser, is_browser_available};
+use harbor::{is_browser_available, run_browser, BrowserConfig, HarborApp, HarborConfig};
 use log::{info, warn};
 use std::path::PathBuf;
 
@@ -41,6 +41,10 @@ struct Cli {
     #[arg(long)]
     print_url: bool,
 
+    /// Write a screenshot after the page paints, then exit
+    #[arg(long, value_name = "PATH")]
+    screenshot: Option<PathBuf>,
+
     #[command(subcommand)]
     command: Option<Commands>,
 }
@@ -67,11 +71,9 @@ fn main() -> Result<()> {
 
     // Initialize logging (unless Servo feature is enabled - Servo initializes its own logger)
     #[cfg(not(feature = "servo"))]
-    env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or(&cli.log_level),
-    )
-    .format_timestamp_millis()
-    .init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(&cli.log_level))
+        .format_timestamp_millis()
+        .init();
 
     // Handle subcommands
     if let Some(command) = cli.command {
@@ -92,8 +94,7 @@ fn main() -> Result<()> {
         // Try to find app.toml in current directory
         let default_path = PathBuf::from("app.toml");
         if default_path.exists() {
-            HarborConfig::load(&default_path)
-                .with_context(|| "Failed to load app.toml")?
+            HarborConfig::load(&default_path).with_context(|| "Failed to load app.toml")?
         } else {
             eprintln!("Usage: harbor <app.toml>");
             eprintln!("       harbor --example hello-flask");
@@ -101,6 +102,9 @@ fn main() -> Result<()> {
             std::process::exit(1);
         }
     };
+
+    harbor::require_harbor_url(&config.frontend.url)
+        .with_context(|| format!("Harbor refused frontend URL {}", config.frontend.url))?;
 
     // Create and run the app
     let mut app = HarborApp::new(config);
@@ -134,7 +138,10 @@ fn main() -> Result<()> {
         println!("Socket: {}", app.socket_path());
         println!();
         println!("Browser support is not enabled. To test the backend:");
-        println!("  curl --unix-socket {} http://localhost/", app.socket_path());
+        println!(
+            "  curl --unix-socket {} http://localhost/",
+            app.socket_path()
+        );
         println!();
         println!("To enable browser support, rebuild with: cargo build --features servo");
         println!();
@@ -152,28 +159,28 @@ fn main() -> Result<()> {
         .with_fullscreen(run_config.fullscreen)
         .with_devtools(run_config.devtools);
 
-    // When Servo feature is enabled, restrict to Unix sockets only for security
+    if let Some(path) = cli.screenshot {
+        browser_config = browser_config.with_screenshot(path);
+    }
+
+    // Restrict to Unix sockets. Rigging enforces this list: TCP, Tor, file,
+    // UDP, and public URLs stay refused.
     #[cfg(feature = "servo")]
     {
-        use harbor::ComposedConfig;
-        use std::path::PathBuf;
-
-        browser_config = browser_config
-            .unix_only()  // Restrict to Unix sockets only (block TCP, Tor, etc.)
-            .with_connector_config(ComposedConfig {
-                socket_dir: Some(PathBuf::from("/tmp")),
-                tor_socket: None,  // Explicitly disable Tor
-            });
-
-        info!("Browser restricted to Unix sockets only (transport-aware mode)");
+        browser_config = harbor::harbor_browser_config(browser_config)
+            .with_context(|| format!("Harbor refused frontend URL {}", run_config.url))?;
+        info!("Browser restricted to Unix sockets only");
     }
 
     info!("Launching browser window...");
 
     // Run the browser (this blocks until the window is closed)
-    let browser_result = run_browser(browser_config, Some(Box::new(move |event| {
-        info!("Browser event: {:?}", event);
-    })));
+    let browser_result = run_browser(
+        browser_config,
+        Some(Box::new(move |event| {
+            info!("Browser event: {:?}", event);
+        })),
+    );
 
     match browser_result {
         Ok(()) => {
@@ -181,20 +188,7 @@ fn main() -> Result<()> {
         }
         Err(e) => {
             warn!("Browser error: {}", e);
-            // Fall back to backend-only mode
-            println!();
-            println!("=== Browser Error - Running Backend Only ===");
-            println!("Error: {}", e);
-            println!();
-            println!("App:    {}", run_config.title);
-            println!("URL:    {}", run_config.url);
-            println!("Socket: {}", app.socket_path());
-            println!();
-            println!("To test the backend:");
-            println!("  curl --unix-socket {} http://localhost/", app.socket_path());
-            println!();
-            println!("Press Ctrl+C to stop the backend.");
-            wait_for_interrupt();
+            anyhow::bail!("Harbor browser failed: {e}");
         }
     }
 
@@ -294,10 +288,18 @@ fn check_config(config_path: &PathBuf) -> Result<()> {
     println!("Configuration valid!");
     println!();
     println!("App:     {} v{}", config.app.name, config.app.version);
-    println!("Backend: {} {:?}", config.backend.command, config.backend.args);
+    println!(
+        "Backend: {} {:?}",
+        config.backend.command, config.backend.args
+    );
     println!("Socket:  {}", config.backend.socket);
     println!("URL:     {}", config.frontend.url);
-    println!("Window:  {}x{}", config.frontend.width, config.frontend.height);
+    println!(
+        "Window:  {}x{}",
+        config.frontend.width, config.frontend.height
+    );
+    harbor::require_harbor_url(&config.frontend.url)
+        .with_context(|| format!("Harbor refused frontend URL {}", config.frontend.url))?;
 
     Ok(())
 }
@@ -336,7 +338,10 @@ log_level = "info"
             HarborConfig::from_str(toml).context("Failed to parse hello-flask example config")
         }
         _ => {
-            anyhow::bail!("Unknown example: {}. Run 'harbor examples' to see available examples.", name);
+            anyhow::bail!(
+                "Unknown example: {}. Run 'harbor examples' to see available examples.",
+                name
+            );
         }
     }
 }

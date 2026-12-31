@@ -1,15 +1,12 @@
 # Harbor - Local Desktop App Framework
 #
-# This is both a Rust package (Harbor) and a Cargo workspace
-# The workspace includes Rigging (symlinked from ../rigging/)
+# Rigging is a separate crate and workspace. Harbor pins one tested Rigging
+# revision and copies Rigging's Webrender patch so Servo and Arti compile together.
 
 [workspace]
 resolver = "2"
-members = [
-    "rigging",
-]
 
-# Shared dependency versions across all workspace members
+# Shared dependency versions
 [workspace.dependencies]
 # Async runtime
 tokio = { version = "1", features = ["full"] }
@@ -43,8 +40,8 @@ clap = { version = "4", features = ["derive"] }
 nix = { version = "0.29", features = ["process", "signal"] }
 ctrlc = "3.4"
 
-# Rigging (workspace member via symlink)
-rigging = { path = "rigging", default-features = false }
+# Rigging at the tested main commit. Features stay off until Harbor enables them.
+rigging = { git = "https://github.com/marctjones/rigging.git", rev = "87c5679cfa33007ba449bbece0d43ce7e2d20d65", default-features = false }
 
 [package]
 name = "harbor"
@@ -75,17 +72,16 @@ path = "examples/test_direct_fetch.rs"
 
 [features]
 default = ["unix", "servo"]
-unix = []
-named-pipe = []
+unix = ["rigging/unix"]
+named-pipe = ["rigging/named-pipe"]
 # Enable embedded Servo browser engine
 # Disable with: cargo build --no-default-features --features unix
-servo = []
+servo = ["rigging/servo"]
 
 [dependencies]
-# Rigging provides the stable embedding API for Servo
-# Harbor uses ONLY Unix sockets - NO TCP networking allowed
-# This ensures Harbor apps cannot access the internet
-rigging = { workspace = true, default-features = false, features = ["unix", "servo"] }
+# Rigging provides parsing, policy, local IPC, and Servo embedding.
+# Harbor loads HTTP and HTTPS only on Unix sockets or named pipes.
+rigging = { workspace = true, default-features = false }
 
 # Configuration
 toml = { workspace = true }
@@ -114,7 +110,8 @@ clap = { workspace = true }
 ctrlc = { workspace = true }
 
 # Windowing (for examples)
-winit = "0.30"
+# Match Rigging's Servo 0.9 winit pin.
+winit = "0.30.13"
 
 # Process management
 [target.'cfg(unix)'.dependencies]
@@ -134,3 +131,8 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
+
+# Cargo does not apply Rigging's patch to a dependent. Servo 0.9 needs the
+# fork's vendored Webrender so the embed build matches Rigging's pin.
+[patch.crates-io]
+webrender = { git = "https://github.com/marctjones/servo.git", rev = "5d6e64efe99cb7c0ec284268fbd2e30be2dabbb3" }

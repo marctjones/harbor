@@ -6,7 +6,7 @@ Harbor is a local desktop application framework that enables building desktop ap
 
 Unix sockets are the Linux and macOS transport. Named pipes fit the same rule and are the Windows transport.
 
-The engine must enforce that deny. A requested Unix-only mode is only the ask. Harbor currently calls `BrowserConfig::unix_only()`. Rigging stores that request and does not enforce it.
+Harbor enforces that deny. Frontend URLs go through Rigging's parser. HTTP and HTTPS load on Unix or pipe. `BrowserConfig::unix_only()` installs Harbor policy in Rigging, which refuses TCP, Tor, UDP, IP, file, and public URLs.
 
 ## Problem Statement
 
@@ -223,7 +223,7 @@ Intended properties:
 - The renderer refuses TCP, UDP, and IP even when a page, a backend, or Servo's default stack tries them
 - External `http://` and `https://` links are handed to the OS browser
 
-Current status: Harbor requests Unix-only mode with `BrowserConfig::unix_only()`. **`unix_only()` is not enforced yet.** Headed Rigging mode injects a Unix connector as a side effect. A transport URL is rewritten to `http://localhost/` before Servo's parser sees it. Until the deny is enforced, a closed path to the public internet remains a product goal.
+Current status: Harbor loads local pages through Rigging. `unix_only()` installs Harbor policy. Public URLs and TCP, Tor, UDP, and IP are refused.
 
 ### Socket Permissions
 

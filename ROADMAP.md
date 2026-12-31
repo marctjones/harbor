@@ -98,7 +98,7 @@ gantt
 
 **Success Criteria:**
 - Unix socket connections work
-- TCP, UDP, and IP URLs are refused. Harbor currently calls `BrowserConfig::unix_only()`. **`unix_only()` is not enforced yet**
+- TCP, UDP, and IP URLs are refused. Harbor calls `BrowserConfig::unix_only()`, and Rigging installs that Harbor policy
 - `http::unix:///tmp/app.sock/` URLs load correctly
 - Named pipes remain a later Windows transport and fit the same deny rule
 
@@ -248,7 +248,7 @@ graph TD
 ### v0.2.0 Must Have
 - [ ] Flask example works end-to-end with a painted page
 - [ ] Embedded Servo, with painted content confirmed
-- [ ] Deny of TCP, UDP, and IP enforced. Unix sockets now; named pipes later. `unix_only()` is not enforced yet
+- [x] Deny of TCP, UDP, and IP enforced. Unix sockets now; named pipes later
 - [ ] External links open in browser
 - [ ] Window management working
 - [ ] Error messages helpful
@@ -268,7 +268,7 @@ graph TD
 Use `IMPLEMENTATION_PLAN.md` for the current remaining work. The open product items include:
 
 1. Confirm painted Flask content in the Harbor window
-2. Enforce the deny of TCP, UDP, and IP. `unix_only()` is not enforced yet
+2. Keep the deny of TCP, UDP, and IP enforced on every Harbor load
 3. External link delegation to the OS browser
 4. Named pipes on Windows, which fit the same transport rule
 5. Packaging, extra examples, and documentation

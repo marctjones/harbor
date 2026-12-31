@@ -11,7 +11,7 @@ Harbor enables building desktop applications where:
 
 Harbor supports **only** transports that are not TCP, UDP, or IP. Unix sockets and named pipes both fit. Ordinary `http://` and `https://` page loads, loopback TCP, UDP, and any IP transport are outside that rule.
 
-The engine must **enforce** that deny. Harbor currently calls `BrowserConfig::unix_only()`. Rigging stores that request and does not enforce it. Headed mode injects a Unix connector as a side effect. Until the deny is enforced, a closed path to the public internet remains a product goal.
+Harbor parses frontend URLs with Rigging and loads pages only through Rigging. HTTP and HTTPS are allowed on a Unix socket or named pipe. TCP, Tor, UDP, IP, file, and public URLs are refused. `BrowserConfig::unix_only()` installs that Harbor policy in Rigging.
 
 This architecture is meant to provide:
 - **Security**: Page loads stay on local IPC. TCP, UDP, and IP stay refused even if a page, a backend, or Servo's default stack tries them
@@ -193,7 +193,7 @@ Harbor's intended security model:
 5. **Process Isolation**: Backend runs as a child process
 6. **No Ports**: Harbor apps should open no TCP or UDP ports
 
-Current status: Harbor requests Unix-only mode with `BrowserConfig::unix_only()`. **`unix_only()` is not enforced yet.** A Unix fetch over the socket can succeed while the window still stays blank. See `TROUBLESHOOTING.md` and `IMPLEMENTATION_PLAN.md`.
+Current status: Harbor loads local Unix pages through Rigging with `BrowserConfig::unix_only()`. Public URLs and TCP, Tor, UDP, and IP are refused. See `IMPLEMENTATION_PLAN.md`.
 
 ## Comparison with Electron/Tauri
 
@@ -208,7 +208,7 @@ Current status: Harbor requests Unix-only mode with `BrowserConfig::unix_only()`
 
 ## Platform Support
 
-- **Linux**: Unix Domain Sockets. Runtime path exists. Deny of TCP, UDP, and IP is not enforced yet
+- **Linux**: Unix Domain Sockets. Runtime path exists. TCP, UDP, and IP are refused
 - **macOS**: Unix Domain Sockets. Same enforcement gap
 - **Windows**: Named Pipes. Allowed by the transport rule. Not implemented yet
 

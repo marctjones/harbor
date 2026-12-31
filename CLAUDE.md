@@ -75,7 +75,7 @@ Unix sockets are the current Linux and macOS transport. Named pipes fit the same
 Your Web App (Flask/etc) <--> Unix Socket or Named Pipe <--> Harbor (Servo window) <--> User
 ```
 
-The deny must be **enforced**. Harbor currently calls `BrowserConfig::unix_only()`. Rigging does not enforce that request yet. Headed mode injects a Unix connector as a side effect. Treat a closed TCP, UDP, and IP path as a goal until the engine refuse is in place.
+The deny is **enforced**. Harbor validates the frontend URL with Rigging's parser, calls `BrowserConfig::unix_only()`, and Rigging installs Harbor policy so TCP, Tor, UDP, IP, file, and public URLs are refused.
 
 ## Build and Test Commands
 
@@ -188,7 +188,7 @@ http::pipe//pipename/path         # Windows named pipe
 
 ### Security First
 - **Harbor**: Only transports that are not TCP, UDP, or IP. Unix sockets now. Named pipes later. The engine must refuse TCP, UDP, and IP
-- **Current gap**: `BrowserConfig::unix_only()` is requested in `src/main.rs` and is not enforced by Rigging's Servo backend
+- **Harbor**: `BrowserConfig::unix_only()` is requested in `src/main.rs` and Rigging installs Harbor policy from that list
 - **Rigging**: Extended transports and the extended URL path specification. Embedding hosts those transports
 - **Compass** (sibling project): The user can turn individual transports off. When TCP or UDP is turned off, that transport stays hard off
 
@@ -206,7 +206,7 @@ http::pipe//pipename/path         # Windows named pipe
 
 1. **DO NOT suggest WebKit/WRY/Tauri** - We embed Servo deliberately
 2. **DO NOT add TCP, UDP, or IP networking** - Local IPC only. No `http://localhost:8000`
-3. **DO NOT treat a requested Unix-only mode as enforcement** - `unix_only()` is not enforced yet
+3. **DO keep Harbor loads on Rigging** - validate the frontend URL, call `unix_only()`, and do not add TCP, Tor, UDP, or IP fallbacks
 4. **DO NOT import Servo types directly** - Use `rigging::embed` types that the crate actually exports
 5. **DO NOT add browser chrome** - No URL bar, tabs, bookmarks (this is NOT a browser)
 6. **DO NOT use wrong URL format** - Use `http::unix:` or `http::pipe:`, not `unix://` or `http://localhost`
@@ -340,7 +340,7 @@ harbor-only-crate = "1.0"
 
 ## Current Status
 
-- **Harbor**: Phase 1 complete (backend management). Phase 5 is in progress: Harbor launches `BrowserBuilder`, Unix HTTP can succeed, painted page content is not confirmed, and `unix_only()` is not enforced
-- **Rigging**: Library with `BrowserBuilder` and Unix connector injection. The Servo backend does not read `allowed_transports`
+- **Harbor**: Phase 1 complete (backend management). Harbor loads local Unix pages through Rigging and refuses TCP, Tor, UDP, and public URLs
+- **Rigging**: Embed host installs Compass or Harbor policy from `allowed_transports` before Servo starts
 
 See `IMPLEMENTATION_PLAN.md` for detailed status and next steps.

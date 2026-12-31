@@ -1,6 +1,6 @@
 # Harbor Implementation Plan
 
-Review snapshot: `marctjones/harbor` `main` at `19903db` (2026-05-13 ET).
+Review snapshot: Harbor pins Rigging `main` at `87c5679cfa33007ba449bbece0d43ce7e2d20d65`.
 
 Unmerged branch `add-brand-logo` (`52ee38d`) only adds a README logo. It does not change framework status.
 
@@ -9,7 +9,7 @@ Unmerged branch `add-brand-logo` (`52ee38d`) only adds a README logo. It does no
 Harbor is a local desktop application framework — an alternative to Electron.
 Harbor supports **only transports that are not TCP, UDP, or IP**. Unix sockets are the current Linux and macOS path. Named pipes fit that same rule and remain the planned Windows path.
 
-The deny must be **enforced** in the engine. Harbor currently calls `BrowserConfig::unix_only()`. Rigging stores that request and does not enforce it. Until enforcement exists, browsing over TCP, UDP, or IP remains an open risk.
+The deny is enforced in Rigging. Harbor parses the frontend URL with Rigging, accepts HTTP and HTTPS only on Unix or pipe, calls `BrowserConfig::unix_only()`, and Rigging installs Harbor policy so TCP, Tor, UDP, IP, file, and public URLs stay refused.
 
 Named pipes on Windows are still future work. The runtime path today is Unix sockets.
 
@@ -29,13 +29,13 @@ This is still unimplemented (issue #52).
 
 **Phase 1 (Core Framework): complete**, plus CLI extras that the old plan never listed (`init`, `examples`, `check`, `--print-url`).
 
-**Phase 5 (Servo Integration): code-integrated, not verified as a working app window**
+**Phase 5 (Servo Integration): Harbor loads local Unix pages through Rigging and refuses public URLs**
 
-- Harbor depends on Rigging with features `unix` and `servo`
+- Harbor depends on Rigging `87c5679` with features `unix` and `servo`
+- Harbor parses the frontend URL with Rigging. HTTP and HTTPS load only on Unix or pipe. `scheme::unix///path` keeps the host absent
 - `main.rs` calls `BrowserConfig::unix_only()` and `run_browser`
-- Rigging’s Servo backend does **not** read `allowed_transports` or `connector_config`. Headed mode injects `UnixConnector` when custom connector use is enabled. Unix-only is therefore a connector side effect, not an enforced policy API
-- A transport URL is rewritten to `http://localhost/` before Servo’s parser sees it. If the Unix connector is absent, that rewritten URL is ordinary TCP
-- **`unix_only()` is not enforced yet.** The product rule also covers UDP and IP, which this request never named
+- Rigging installs Harbor policy from `allowed_transports`. TCP, Tor, UDP, IP, file, and public URLs are refused
+- Named pipes stay unloaded until Rigging's pipe egress can open a connection
 - 2026-02-01 commits and the old plan say the Flask demo rendered
 - 2026-02-03 `TROUBLESHOOTING.md` says the window is blank
 - 2026-05-13 troubleshooting update: HTTP over the Unix socket works (GET, 200 OK, 5820 bytes). Remaining blocker is **rendering**, not transport
@@ -225,7 +225,7 @@ The old 5.4 note “event loop currently init-only” is stale.
 - [x] Harbor compiles with the servo feature (when sibling `../rigging` and patched Servo exist)
 - [x] Direct-fetch example shows Unix HTTP works outside the window (`examples/test_direct_fetch.rs`)
 - [ ] Flask page visible in the Harbor window on current `main`
-- [ ] Deny of TCP, UDP, and IP actually enforced inside Rigging. `unix_only()` is requested today and is not enforced
+- [x] Deny of TCP, UDP, and IP enforced. Harbor requests `unix_only()` and Rigging installs that policy
 - [ ] External link handling
 
 ### 5.6 Window Integration (in Rigging)
@@ -316,7 +316,7 @@ The old plan left every item unchecked. Rigging has implemented them; Harbor sti
 ## Technical Debt
 
 1. **Blank / unpainted window** still documented in `TROUBLESHOOTING.md`
-2. **`unix_only()` is not enforced** by Rigging’s Servo backend. The Harbor rule is a deny of TCP, UDP, and IP, and that deny must be enforced
+2. Named pipes are allowed by Harbor URL policy and stay unloaded until Rigging's pipe egress exists
 3. **Workspace symlink** to `../rigging` is required to build
 4. **Backend logs** are piped and dropped
 5. **Socket permissions** are whatever the backend process sets

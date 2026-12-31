@@ -40,33 +40,52 @@
 //! - **Linux/macOS**: Unix Domain Sockets
 //! - **Windows**: Named Pipes (planned)
 
-pub mod config;
-pub mod backend;
 pub mod app;
+pub mod backend;
+pub mod config;
+pub mod url;
 
-pub use config::HarborConfig;
 pub use app::HarborApp;
+pub use config::HarborConfig;
+pub use url::{require_harbor_url, HarborUrlError};
 
 // Re-export browser types from Rigging's stable embedding API
 // This provides a consistent interface and isolates Harbor from Servo internals
-pub use rigging::embed::{
-    BrowserBuilder,
-    BrowserConfig,
-    BrowserEvent,
-    EmbedError as BrowserError,
-};
+pub use rigging::embed::{BrowserBuilder, BrowserConfig, BrowserEvent, EmbedError as BrowserError};
+
+// Re-export Rigging's parser so callers keep the same host and path parse.
+pub use rigging::ParsedUrl;
 
 // Re-export transport types (servo feature only)
 #[cfg(feature = "servo")]
-pub use rigging::embed::{Transport, ComposedConfig};
+pub use rigging::embed::{ComposedConfig, Transport};
+
+/// Restrict a browser config to Harbor's local transports.
+///
+/// Unix is loaded. TCP, Tor, file, UDP, and WebRTC stay off. Named pipes stay
+/// unloaded until Rigging's pipe egress can open a connection.
+#[cfg(feature = "servo")]
+pub fn harbor_browser_config(config: BrowserConfig) -> Result<BrowserConfig, BrowserError> {
+    require_harbor_url(&config.url).map_err(|error| BrowserError::InvalidUrl(error.to_string()))?;
+    Ok(config.unix_only())
+}
 
 /// Run the browser with the given configuration
 ///
-/// This is a convenience wrapper around Rigging's BrowserBuilder.
+/// This is a convenience wrapper around Rigging's BrowserBuilder. Harbor
+/// validates the URL and asks Rigging for Unix-only policy before Servo starts.
 pub fn run_browser(
     config: BrowserConfig,
     event_callback: Option<Box<dyn Fn(BrowserEvent) + Send + 'static>>,
 ) -> Result<(), BrowserError> {
+    #[cfg(feature = "servo")]
+    let config = harbor_browser_config(config)?;
+    #[cfg(not(feature = "servo"))]
+    {
+        require_harbor_url(&config.url)
+            .map_err(|error| BrowserError::InvalidUrl(error.to_string()))?;
+    }
+
     let mut builder = BrowserBuilder::new().config(config);
 
     if let Some(callback) = event_callback {
@@ -80,7 +99,5 @@ pub fn run_browser(
 ///
 /// Returns true if Servo browser engine is available.
 pub fn is_browser_available() -> bool {
-    // For now, check if the servo feature is enabled
-    // When Rigging properly integrates Servo, this will delegate to Rigging
-    cfg!(feature = "servo")
+    rigging::embed::is_browser_available()
 }
